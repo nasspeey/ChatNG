@@ -1,0 +1,112 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. v1.0.0)"
+        required: false
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    env:
+      EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ secrets.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+      EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL || 'http://10.0.2.2:3000/api' }}
+      EXPO_PUBLIC_SOCKET_URL: ${{ vars.EXPO_PUBLIC_SOCKET_URL || 'http://10.0.2.2:3000' }}
+      SENTRY_DISABLE_AUTO_UPLOAD: "true"
+      SENTRY_DISABLE_NATIVE_DEBUG_UPLOAD: "true"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Validate required Clerk publishable key
+        run: |
+          if [ -z "$EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY" ]; then
+            echo "Error: EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY secret is not set."
+            exit 1
+          fi
+
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: bun install --frozen-lockfile
+
+      - name: Run TypeScript & ESLint checks
+        working-directory: mobile
+        run: |
+          npx tsc --noEmit
+          npx eslint .
+
+      - name: Run Expo Prebuild (Android)
+        working-directory: mobile
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Build Android Release APK
+        working-directory: mobile/android
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Prepare release APK
+        id: prep
+        shell: bash
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${{ github.event.inputs.tag || 'v1.0.0' }}"
+          fi
+          APK_SRC="mobile/android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "APK not found at $APK_SRC"
+            ls -la mobile/android/app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+          APK_NAME="ChatNG-${TAG}.apk"
+          cp "$APK_SRC" "$APK_NAME"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_path=${APK_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChatNG-${{ steps.prep.outputs.tag }}-apk
+          path: ${{ steps.prep.outputs.apk_path }}
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.prep.outputs.tag }}
+          name: ChatNG ${{ steps.prep.outputs.tag }}
+          body: |
+            Android APK release built from `${{ github.sha }}`.
+
+            - API URL: `${{ env.EXPO_PUBLIC_API_URL }}`
+            - Socket URL: `${{ env.EXPO_PUBLIC_SOCKET_URL }}`
+          files: ${{ steps.prep.outputs.apk_path }}
+          draft: false
+          prerelease: false
