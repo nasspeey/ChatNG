@@ -1,0 +1,3 @@
+-keep class com.chatng.app.data.model.** { *; }
+-keepattributes Signature
+-keepattributes *Annotation*

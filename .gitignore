@@ -6,12 +6,12 @@ node_modules/
 .env.local
 .env.*.local
 
-# Expo / Native builds
-.expo/
-dist/
-web-build/
-android/
-ios/
+# Android / Gradle build outputs
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
 *.apk
 *.aab
 

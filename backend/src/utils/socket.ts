@@ -1,143 +1,148 @@
-import { Socket, Server as SocketServer } from "socket.io";
+import { Server as SocketServer } from "socket.io";
 import { Server as HttpServer } from "http";
-import { verifyToken } from "@clerk/express";
 import { Types } from "mongoose";
+import { verifyAuthToken } from "./authToken";
 import { Message } from "../models/Message";
 import { Chat } from "../models/Chat";
 import { User } from "../models/User";
 
-// store online users in memory: userId -> socketId
-export const onlineUsers: Map<string, string> = new Map();
+// Multi-connection presence map: userId -> Set<socketId>
+export const onlineUsers: Map<string, Set<string>> = new Map();
+let ioInstance: SocketServer | null = null;
+
+export function getIO(): SocketServer | null {
+  return ioInstance;
+}
 
 export const initializeSocket = (httpServer: HttpServer) => {
-  const allowedOrigins = [
-    "http://localhost:8081", // Expo mobile
-    "http://localhost:5173", // Vite web dev
-    process.env.FRONTEND_URL, // production
-  ].filter(Boolean) as string[];
-
-  const io = new SocketServer(httpServer, { cors: { origin: allowedOrigins } });
-
-  // verify socket connection - if the user is authenticated, we will store the user id in the socket
+  const io = new SocketServer(httpServer, {
+    cors: { origin: "*" },
+  });
+  ioInstance = io;
 
   io.use(async (socket, next) => {
-    const token = socket.handshake.auth.token; // this is what user will send from client
+    const rawToken =
+      (socket.handshake.auth?.token as string | undefined) ||
+      (socket.handshake.query?.token as string | undefined);
+    const token = rawToken?.replace(/^Bearer\s+/i, "").trim();
+
     if (!token) return next(new Error("Authentication error"));
 
-    try {
-      const session = await verifyToken(token, { secretKey: process.env.CLERK_SECRET_KEY! });
+    const verified = verifyAuthToken(token);
+    if (!verified) return next(new Error("Invalid or expired token"));
 
-      const clerkId = session.sub;
+    const user = await User.findById(verified.sub).select("_id privacySettings");
+    if (!user) return next(new Error("User not found"));
 
-      const user = await User.findOne({ clerkId });
-      if (!user) return next(new Error("User not found"));
-
-      socket.data.userId = user._id.toString();
-
-      next();
-    } catch (error: any) {
-      next(new Error(error));
-    }
+    socket.data.userId = user._id.toString();
+    socket.data.showOnlineStatus = user.privacySettings?.showOnlineStatus ?? true;
+    next();
   });
 
-  // this "connection" event name is special and should be written like this
-  // it's the event that is triggered when a new client connects to the server
   io.on("connection", (socket) => {
-    const userId = socket.data.userId;
+    const userId = socket.data.userId as string;
 
-    // send list of currently online users to the newly connected client
     socket.emit("online-users", { userIds: Array.from(onlineUsers.keys()) });
 
-    // store user in the onlineUsers map
-    onlineUsers.set(userId, socket.id);
+    const existingSockets = onlineUsers.get(userId) ?? new Set<string>();
+    const wasOffline = existingSockets.size === 0;
+    existingSockets.add(socket.id);
+    onlineUsers.set(userId, existingSockets);
 
-    // notify others that this current user is online
-    socket.broadcast.emit("user-online", { userId });
+    if (wasOffline && socket.data.showOnlineStatus) {
+      socket.broadcast.emit("user-online", { userId });
+    }
 
     socket.join(`user:${userId}`);
 
     socket.on("join-chat", (chatId: string) => {
-      socket.join(`chat:${chatId}`);
+      if (typeof chatId === "string" && Types.ObjectId.isValid(chatId)) {
+        socket.join(`chat:${chatId}`);
+      }
     });
 
     socket.on("leave-chat", (chatId: string) => {
-      socket.leave(`chat:${chatId}`);
-    });
-
-    // handle sending messages
-    socket.on("send-message", async (data: { chatId: string; text: string }) => {
-      try {
-        const { chatId, text } = data;
-        const trimmedText = typeof text === "string" ? text.trim() : "";
-
-        if (!chatId || !Types.ObjectId.isValid(chatId) || !trimmedText) {
-          socket.emit("socket-error", { message: "Invalid chat ID or empty message" });
-          return;
-        }
-
-        const chat = await Chat.findOne({
-          _id: chatId,
-          participants: userId,
-        });
-
-        if (!chat) {
-          socket.emit("socket-error", { message: "Chat not found" });
-          return;
-        }
-
-        const message = await Message.create({
-          chat: chatId,
-          sender: userId,
-          text: trimmedText,
-        });
-
-        chat.lastMessage = message._id;
-        chat.lastMessageAt = new Date();
-        await chat.save();
-
-        await message.populate("sender", "name avatar");
-
-        // emit to chat room (for users inside the chat)
-        io.to(`chat:${chatId}`).emit("new-message", message);
-
-        // also emit to participants' personal rooms (for chat list view)
-        for (const participantId of chat.participants) {
-          io.to(`user:${participantId}`).emit("new-message", message);
-        }
-      } catch (error) {
-        socket.emit("socket-error", { message: "Failed to send message" });
+      if (typeof chatId === "string" && Types.ObjectId.isValid(chatId)) {
+        socket.leave(`chat:${chatId}`);
       }
     });
 
+    socket.on(
+      "send-message",
+      async (data: { chatId: string; text?: string; imageUrl?: string }) => {
+        try {
+          const { chatId, text, imageUrl } = data;
+          const trimmedText = typeof text === "string" ? text.trim() : "";
+          const trimmedImage = typeof imageUrl === "string" ? imageUrl.trim() : "";
+
+          if (!chatId || !Types.ObjectId.isValid(chatId) || (!trimmedText && !trimmedImage)) {
+            socket.emit("socket-error", { message: "Invalid chat ID or empty message" });
+            return;
+          }
+
+          const chat = await Chat.findOne({ _id: chatId, participants: userId });
+          if (!chat) {
+            socket.emit("socket-error", { message: "Chat not found" });
+            return;
+          }
+
+          const message = await Message.create({
+            chat: new Types.ObjectId(chatId),
+            sender: new Types.ObjectId(userId),
+            text: trimmedText,
+            imageUrl: trimmedImage,
+            readBy: [new Types.ObjectId(userId)],
+          });
+
+          chat.lastMessage = message._id;
+          chat.lastMessageAt = new Date();
+          await chat.save();
+
+          await message.populate("sender", "name username avatar");
+
+          io.to(`chat:${chatId}`).emit("new-message", message);
+          for (const participantId of chat.participants) {
+            io.to(`user:${participantId}`).emit("new-message", message);
+          }
+        } catch {
+          socket.emit("socket-error", { message: "Failed to send message" });
+        }
+      }
+    );
+
     socket.on("typing", async (data: { chatId: string; isTyping: boolean }) => {
+      if (!data?.chatId || !Types.ObjectId.isValid(data.chatId)) return;
       const typingPayload = {
         userId,
         chatId: data.chatId,
-        isTyping: data.isTyping,
+        isTyping: Boolean(data.isTyping),
       };
 
-      // emit to chat room (for users inside the chat)
       socket.to(`chat:${data.chatId}`).emit("typing", typingPayload);
-
-      // also emit to other participant's personal room (for chat list view)
       try {
-        const chat = await Chat.findById(data.chatId);
+        const chat = await Chat.findById(data.chatId).select("participants");
         if (chat) {
-          const otherParticipantId = chat.participants.find((p: any) => p.toString() !== userId);
-          if (otherParticipantId) {
-            socket.to(`user:${otherParticipantId}`).emit("typing", typingPayload);
+          for (const p of chat.participants) {
+            if (p.toString() !== userId) {
+              socket.to(`user:${p.toString()}`).emit("typing", typingPayload);
+            }
           }
         }
-      } catch (error) {
-        // silently fail - typing indicator is not critical
+      } catch {
+        // non-critical
       }
     });
 
-    socket.on("disconnect", () => {
-      onlineUsers.delete(userId);
-
-      // notify others
-      socket.broadcast.emit("user-offline", { userId });
+    socket.on("disconnect", async () => {
+      const sockets = onlineUsers.get(userId);
+      if (sockets) {
+        sockets.delete(socket.id);
+        if (sockets.size === 0) {
+          onlineUsers.delete(userId);
+          await User.findByIdAndUpdate(userId, { lastSeen: new Date() }).catch(() => {});
+          socket.broadcast.emit("user-offline", { userId });
+        }
+      }
     });
   });
 

@@ -1,9 +1,12 @@
 import { Router } from "express";
 import { protectRoute } from "../middleware/auth";
-import { getMessages } from "../controllers/messageController";
+import { getMessages, markMessagesRead, sendMessageHttp } from "../controllers/messageController";
 
 const router = Router();
 
-router.get("/chat/:chatId", protectRoute, getMessages);
+router.use(protectRoute);
+router.get("/chat/:chatId", getMessages);
+router.post("/chat/:chatId", sendMessageHttp);
+router.post("/chat/:chatId/read", markMessagesRead);
 
 export default router;
