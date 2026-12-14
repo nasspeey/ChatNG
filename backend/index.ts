@@ -3,7 +3,7 @@ import { connectDB } from "./src/config/database";
 import { createServer } from "http";
 import { initializeSocket } from "./src/utils/socket";
 
-const PORT = process.env.PORT || 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 const httpServer = createServer(app);
 
@@ -11,8 +11,8 @@ initializeSocket(httpServer);
 
 connectDB()
   .then(() => {
-    httpServer.listen(PORT, () => {
-      console.log("Server is running on PORT:", PORT);
+    httpServer.listen(PORT, "0.0.0.0", () => {
+      console.log(`Server is running on http://0.0.0.0:${PORT}`);
     });
   })
   .catch((error) => {

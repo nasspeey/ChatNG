@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
@@ -73,6 +74,8 @@ import com.chatng.app.ui.theme.ChatNgTheme
 fun SettingsScreen(
     user: UserProfile?,
     isDarkMode: Boolean,
+    serverUrl: String,
+    serverCheckResult: String?,
     blockedUsers: List<UserSummary>,
     onBack: () -> Unit,
     onToggleDarkMode: (Boolean) -> Unit,
@@ -80,12 +83,16 @@ fun SettingsScreen(
     onOpenNotifications: () -> Unit,
     onOpenAbout: () -> Unit,
     onUpdateProfile: (String, String, String, String) -> Unit,
+    onUpdateServerUrl: (String) -> Unit,
+    onTestServerConnection: (String) -> Unit,
+    onClearServerCheck: () -> Unit,
     onLoadBlockedUsers: () -> Unit,
     onUnblockUser: (String) -> Unit,
     onSignOut: () -> Unit
 ) {
     var showPhoneDialog by remember { mutableStateOf(false) }
     var showBlockedDialog by remember { mutableStateOf(false) }
+    var showServerDialog by remember { mutableStateOf(false) }
     var phoneInput by remember { mutableStateOf(user?.phone.orEmpty()) }
 
     Scaffold(
@@ -138,6 +145,11 @@ fun SettingsScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                 SettingsNavRow(Icons.Outlined.Notifications, "Notifications", onClick = onOpenNotifications)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                SettingsNavRow(Icons.Outlined.Dns, "Server URL ($serverUrl)") {
+                    onClearServerCheck()
+                    showServerDialog = true
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                 SettingsNavRow(Icons.Outlined.Info, "About ChatNG", onClick = onOpenAbout)
             }
 
@@ -172,6 +184,19 @@ fun SettingsScreen(
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { showPhoneDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showServerDialog) {
+        ServerUrlDialog(
+            currentUrl = serverUrl,
+            checkResult = serverCheckResult,
+            onTest = onTestServerConnection,
+            onSave = {
+                onUpdateServerUrl(it)
+                showServerDialog = false
+            },
+            onDismiss = { showServerDialog = false }
         )
     }
 

@@ -1,6 +1,5 @@
 package com.chatng.app.data.remote
 
-import com.chatng.app.BuildConfig
 import com.chatng.app.data.model.AuthResponse
 import com.chatng.app.data.model.ChatSummary
 import com.chatng.app.data.model.FriendRequestsResponse
@@ -24,8 +23,7 @@ import java.util.concurrent.TimeUnit
 
 class ApiException(message: String) : Exception(message)
 
-class ApiClient {
-    private val baseUrl = BuildConfig.API_BASE_URL.trimEnd('/')
+class ApiClient(private val baseUrlProvider: () -> String) {
     private val gson = Gson()
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val client = OkHttpClient.Builder()
@@ -40,6 +38,7 @@ class ApiClient {
         bodyObj: Any? = null,
         parser: (String) -> T
     ): T = withContext(Dispatchers.IO) {
+        val baseUrl = baseUrlProvider().trimEnd('/')
         val builder = Request.Builder().url("$baseUrl$path")
         if (!token.isNullOrBlank()) {
             builder.addHeader("Authorization", "Bearer $token")
@@ -58,6 +57,18 @@ class ApiClient {
                 throw ApiException(msg?.takeIf { it.isNotBlank() } ?: "Request failed (${resp.code})")
             }
             parser(raw)
+        }
+    }
+
+    suspend fun checkHealth(targetBaseUrl: String): String = withContext(Dispatchers.IO) {
+        val cleaned = targetBaseUrl.trim().trimEnd('/').let {
+            if (it.startsWith("http://") || it.startsWith("https://")) it else "http://$it"
+        }
+        val req = Request.Builder().url("$cleaned/health").get().build()
+        client.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw ApiException("Server returned HTTP ${resp.code}")
+            JSONObject(raw).optString("message", "Connected!")
         }
     }
 

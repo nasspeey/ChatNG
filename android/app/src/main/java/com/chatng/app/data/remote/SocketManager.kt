@@ -1,6 +1,5 @@
 package com.chatng.app.data.remote
 
-import com.chatng.app.BuildConfig
 import com.chatng.app.data.model.MessageItem
 import com.google.gson.Gson
 import io.socket.client.IO
@@ -12,6 +11,7 @@ class SocketManager {
     private val gson = Gson()
 
     fun connect(
+        serverUrl: String,
         token: String,
         onOnlineUsers: (Set<String>) -> Unit,
         onUserOnline: (String) -> Unit,
@@ -24,7 +24,7 @@ class SocketManager {
             auth = mapOf("token" to token)
             reconnection = true
         }
-        val instance = runCatching { IO.socket(BuildConfig.API_BASE_URL, options) }.getOrNull() ?: return
+        val instance = runCatching { IO.socket(serverUrl.trimEnd('/'), options) }.getOrNull() ?: return
 
         instance.on("online-users") { args ->
             val obj = args.firstOrNull() as? JSONObject ?: return@on

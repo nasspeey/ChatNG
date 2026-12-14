@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
 
     env:
-      CHATNG_API_URL: ${{ vars.CHATNG_API_URL || 'http://10.0.2.2:3000' }}
+      CHATNG_API_URL: ${{ vars.CHATNG_API_URL || 'http://10.110.188.152:3000' }}
 
     steps:
       - name: Checkout repository

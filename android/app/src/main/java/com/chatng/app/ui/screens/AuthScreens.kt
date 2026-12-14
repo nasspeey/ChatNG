@@ -22,6 +22,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
@@ -257,9 +258,14 @@ fun SignInScreen(
     isLoading: Boolean,
     errorMessage: String?,
     infoMessage: String?,
+    serverUrl: String,
+    serverCheckResult: String?,
     onSignIn: (String, String) -> Unit,
     onSocialSignIn: (String) -> Unit,
     onForgotPassword: (String) -> Unit,
+    onUpdateServerUrl: (String) -> Unit,
+    onTestServerConnection: (String) -> Unit,
+    onClearServerCheck: () -> Unit,
     onGoToCreateAccount: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -267,6 +273,7 @@ fun SignInScreen(
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var showForgotDialog by remember { mutableStateOf(false) }
+    var showServerDialog by remember { mutableStateOf(false) }
     var resetEmail by remember { mutableStateOf("") }
 
     Scaffold { padding ->
@@ -433,7 +440,47 @@ fun SignInScreen(
                     showForgotDialog = true
                 }
             )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable {
+                        onClearServerCheck()
+                        showServerDialog = true
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Icon(
+                    Icons.Outlined.Dns,
+                    contentDescription = "Server URL",
+                    tint = ChatNgBlue,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Server: $serverUrl (Change)",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
+    }
+
+    if (showServerDialog) {
+        ServerUrlDialog(
+            currentUrl = serverUrl,
+            checkResult = serverCheckResult,
+            onTest = onTestServerConnection,
+            onSave = {
+                onUpdateServerUrl(it)
+                showServerDialog = false
+            },
+            onDismiss = { showServerDialog = false }
+        )
     }
 
     if (showForgotDialog) {
@@ -632,10 +679,68 @@ fun SplashScreenPreview() {
     ChatNgTheme { SplashScreen() }
 }
 
+@Composable
+fun ServerUrlDialog(
+    currentUrl: String,
+    checkResult: String?,
+    onTest: (String) -> Unit,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var urlInput by remember { mutableStateOf(currentUrl) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Backend Server URL") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Use your PC's Wi-Fi IP on the same network (e.g. http://10.110.188.152:3000), a tunnel URL (https://...), or 10.0.2.2 for an emulator.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    placeholder = { Text("http://10.110.188.152:3000") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { urlInput = "http://10.110.188.152:3000" },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("PC Wi-Fi", fontSize = 12.sp) }
+                    OutlinedButton(
+                        onClick = { urlInput = "http://10.0.2.2:3000" },
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Emulator", fontSize = 12.sp) }
+                }
+                TextButton(onClick = { onTest(urlInput) }) {
+                    Text("Test Connection", color = ChatNgBlue, fontWeight = FontWeight.SemiBold)
+                }
+                if (!checkResult.isNullOrBlank()) {
+                    Text(
+                        text = checkResult,
+                        fontSize = 12.sp,
+                        color = if (checkResult.startsWith("Connected")) ChatNgTeal else MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = urlInput.isNotBlank(),
+                onClick = { onSave(urlInput) }
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
 @Preview(showBackground = true)
 @Composable
 fun SignInScreenPreview() {
     ChatNgTheme {
-        SignInScreen(false, null, null, { _, _ -> }, {}, {}, {}, {})
+        SignInScreen(false, null, null, "http://10.110.188.152:3000", null, { _, _ -> }, {}, {}, {}, {}, {}, {}, {})
     }
 }

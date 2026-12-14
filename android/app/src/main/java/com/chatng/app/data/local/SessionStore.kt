@@ -1,12 +1,25 @@
 package com.chatng.app.data.local
 
 import android.content.Context
+import com.chatng.app.BuildConfig
 import com.chatng.app.data.model.UserProfile
 import com.google.gson.Gson
 
 class SessionStore(context: Context) {
     private val prefs = context.getSharedPreferences("chatng_prefs", Context.MODE_PRIVATE)
     private val gson = Gson()
+
+    var serverUrl: String
+        get() = prefs.getString("server_url", null)?.takeIf { it.isNotBlank() } ?: BuildConfig.API_BASE_URL
+        set(value) {
+            val trimmed = value.trim().trimEnd('/')
+            val normalized = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                trimmed
+            } else {
+                "http://$trimmed"
+            }
+            prefs.edit().putString("server_url", normalized).apply()
+        }
 
     var token: String?
         get() = prefs.getString("auth_token", null)

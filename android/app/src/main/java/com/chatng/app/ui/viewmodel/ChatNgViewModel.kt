@@ -47,9 +47,13 @@ enum class HomeTab {
 
 class ChatNgViewModel(application: Application) : AndroidViewModel(application) {
     private val store = SessionStore(application)
-    private val api = ApiClient()
+    private val api = ApiClient { store.serverUrl }
     private val socketManager = SocketManager()
 
+    var serverUrl by mutableStateOf(store.serverUrl)
+        private set
+    var serverCheckResult by mutableStateOf<String?>(null)
+        private set
     var currentRoute by mutableStateOf(AppRoute.SPLASH)
         private set
     var activeTab by mutableStateOf(HomeTab.CHATS)
@@ -212,8 +216,35 @@ class ChatNgViewModel(application: Application) : AndroidViewModel(application) 
         refreshAllData()
     }
 
+    fun updateServerUrl(newUrl: String) {
+        if (newUrl.isBlank()) return
+        store.serverUrl = newUrl
+        serverUrl = store.serverUrl
+        serverCheckResult = null
+        errorMessage = null
+        val savedToken = store.token
+        if (!savedToken.isNullOrBlank()) {
+            connectSocket(savedToken)
+            refreshAllData()
+        }
+    }
+
+    fun testServerConnection(candidateUrl: String) {
+        viewModelScope.launch {
+            serverCheckResult = "Checking..."
+            runCatching { api.checkHealth(candidateUrl) }
+                .onSuccess { msg -> serverCheckResult = "Connected: $msg" }
+                .onFailure { err -> serverCheckResult = "Failed: ${err.message ?: "Unreachable"}" }
+        }
+    }
+
+    fun clearServerCheck() {
+        serverCheckResult = null
+    }
+
     private fun connectSocket(token: String) {
         socketManager.connect(
+            serverUrl = store.serverUrl,
             token = token,
             onOnlineUsers = { ids -> viewModelScope.launch { onlineUserIds = ids } },
             onUserOnline = { uid -> viewModelScope.launch { onlineUserIds = onlineUserIds + uid } },
